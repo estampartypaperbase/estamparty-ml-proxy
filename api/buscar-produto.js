@@ -3,7 +3,6 @@
 // nome, imagens, preço, descrição e categoria, usando a API pública oficial do ML.
 
 export default async function handler(req, res) {
-  // Libera chamadas vindas do seu site (ajuste o domínio depois de publicar, se quiser travar mais)
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
 
@@ -17,45 +16,45 @@ export default async function handler(req, res) {
   }
 
   try {
-    // 1. Segue o link (funciona também com links curtos /sec/, que redirecionam)
-    // até chegar na URL final, pra extrair o ID do anúncio (formato MLB123456789)
-    const respostaLink = await fetch(link, { redirect: "follow" });
-    const urlFinal = respostaLink.url;
+    // Segue o link (funciona com links curtos /sec/ também) até a página final
+    const resposta = await fetch(link, {
+      redirect: "follow",
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; EstampartyBot/1.0)" }
+    });
 
-    const match = urlFinal.match(/MLB-?(\d+)/i);
-    if (!match) {
-      return res.status(422).json({ erro: "Não encontrei o ID do anúncio nesse link." });
-    }
-    const itemId = "MLB" + match[1];
-
-    // 2. Busca os dados do item na API oficial do Mercado Livre
-    const [respItem, respDescricao] = await Promise.all([
-      fetch(`https://api.mercadolibre.com/items/${itemId}`),
-      fetch(`https://api.mercadolibre.com/items/${itemId}/description`)
-    ]);
-
-    if (!respItem.ok) {
-      return res.status(404).json({ erro: "Não encontrei esse anúncio na API do Mercado Livre." });
+    if (!resposta.ok) {
+      return res.status(404).json({ erro: "Não consegui abrir essa página do anúncio." });
     }
 
-    const item = await respItem.json();
-    const descricaoJson = respDescricao.ok ? await respDescricao.json() : null;
+    const html = await resposta.text();
 
-    const descricaoTexto = descricaoJson?.plain_text
-      || item.attributes?.find(a => a.id === "SHORT_DESCRIPTION")?.value_name
-      || "";
-
-    const dados = {
-      nome: item.title || "",
-      preco: item.price ?? "",
-      imagem: item.pictures?.[0]?.url || item.thumbnail || "",
-      imagens: (item.pictures || []).map(p => p.url),
-      descricao: descricaoTexto.slice(0, 400),
-      categoria: item.category_id || "",
-      linkOriginal: item.permalink || urlFinal
+    const pegarMeta = (propriedade) => {
+      const regex = new RegExp(`<meta[^>]+property=["']${propriedade}["'][^>]+content=["']([^"']+)["']`, "i");
+      const regexInvertido = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+property=["']${propriedade}["']`, "i");
+      const match = html.match(regex) || html.match(regexInvertido);
+      return match ? match[1] : "";
     };
 
-    return res.status(200).json(dados);
+    const nome = pegarMeta("og:title");
+    const imagem = pegarMeta("og:image");
+    const descricao = pegarMeta("og:description");
+
+    // O preço geralmente não vem no og:, mas costuma aparecer no HTML como
+    // "price":123.45 dentro dos dados internos da página
+    const matchPreco = html.match(/"price"\s*:\s*"?(\d+(\.\d+)?)"?/);
+    const preco = matchPreco ? parseFloat(matchPreco[1]) : "";
+
+    if (!nome) {
+      return res.status(422).json({ erro: "Não consegui identificar os dados desse anúncio. Cadastre manualmente." });
+    }
+
+    return res.status(200).json({
+      nome,
+      preco,
+      imagem,
+      descricao: (descricao || "").slice(0, 400),
+      linkOriginal: resposta.url
+    });
   } catch (erro) {
     return res.status(500).json({ erro: "Erro ao buscar o anúncio: " + erro.message });
   }
